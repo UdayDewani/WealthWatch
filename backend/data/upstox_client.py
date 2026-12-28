@@ -109,13 +109,15 @@ class UpstoxClient:
 
     # ── OAuth ─────────────────────────────────────────────────────────────
 
-    def build_auth_url(self) -> str:
-        """Return the Upstox OAuth authorisation URL."""
+    def build_auth_url(self, state: str) -> str:
+        """Return the Upstox OAuth authorisation URL with a caller-supplied CSRF state token."""
+        if not state:
+            raise ValueError("OAuth state parameter is required")
         params = {
             "response_type": "code",
             "client_id":     self._api_key,
             "redirect_uri":  self._redirect,
-            "state":         "wealthwatch",
+            "state":         state,
         }
         return f"{_AUTH_URL}?{urllib.parse.urlencode(params)}"
 

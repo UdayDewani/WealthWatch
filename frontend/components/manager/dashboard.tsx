@@ -7,7 +7,8 @@ import { StatCard } from '@/components/stat-card'
 import { Delta } from '@/components/delta'
 import { formatCurrency, formatPercent } from '@/lib/format'
 import { getClients, type ApiClient } from '@/lib/api/clients'
-import { getMarketOverview, createWebSocket, type MarketOverview } from '@/lib/api/market'
+import { getMarketOverview, createWebSocket, startUpstoxAuth, type MarketOverview } from '@/lib/api/market'
+import { getToken } from '@/lib/session'
 
 type IndexData = {
   price: number
@@ -20,6 +21,8 @@ export function Dashboard() {
   const [market, setMarket] = useState<MarketOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [aiSummary, setAiSummary] = useState('')
+  const [upstoxError, setUpstoxError] = useState('')
+  const [connectingUpstox, setConnectingUpstox] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
 
   useEffect(() => {
@@ -50,10 +53,16 @@ export function Dashboard() {
 
   // WebSocket for live market updates
   useEffect(() => {
+    let cancelled = false
+    let attempts = 0
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
     function connect() {
+      if (cancelled || !getToken()) return
       const ws = createWebSocket()
       if (!ws) return
       wsRef.current = ws
+      ws.onopen = () => { attempts = 0 }
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data) as Record<string, unknown>
@@ -63,11 +72,30 @@ export function Dashboard() {
           if (analysis?.summary) setAiSummary(String(analysis.summary))
         } catch { /* ignore */ }
       }
-      ws.onclose = () => { setTimeout(connect, 3000) }
+      ws.onclose = (ev) => {
+        if (cancelled || ev.code === 1008 || !getToken() || attempts >= 3) return
+        attempts += 1
+        reconnectTimer = setTimeout(connect, 3000)
+      }
     }
     connect()
-    return () => { wsRef.current?.close() }
+    return () => {
+      cancelled = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      wsRef.current?.close()
+    }
   }, [])
+
+  async function handleConnectUpstox() {
+    setUpstoxError('')
+    setConnectingUpstox(true)
+    try {
+      await startUpstoxAuth()
+    } catch (err) {
+      setUpstoxError(err instanceof Error ? err.message : 'Failed to start Upstox login')
+      setConnectingUpstox(false)
+    }
+  }
 
   const totalDeposited = clients.reduce((s, c) => s + (c.total_deposited ?? 0), 0)
   const totalInvested = clients.reduce((s, c) => s + (c.total_invested ?? 0), 0)
@@ -112,13 +140,18 @@ export function Dashboard() {
               </p>
             </div>
           </div>
-          <a
-            href="http://localhost:4040/auth"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          <button
+            type="button"
+            onClick={handleConnectUpstox}
+            disabled={connectingUpstox}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
           >
-            Connect Upstox
+            {connectingUpstox ? 'Connecting…' : 'Connect Upstox'}
             <ExternalLink className="size-3.5" />
-          </a>
+          </button>
+          {upstoxError && (
+            <p className="w-full text-xs text-destructive">{upstoxError}</p>
+          )}
         </div>
       )}
 

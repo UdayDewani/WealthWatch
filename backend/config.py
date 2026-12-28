@@ -28,8 +28,45 @@ GMAIL_SENDER       = os.getenv("GMAIL_SENDER", "")
 GMAIL_APP_PASSWORD = os.getenv("GMAIL_APP_PASSWORD", "")
 
 # JWT
-JWT_SECRET      = os.getenv("JWT_SECRET", "wealthwatch-super-secret-change-in-prod")
-JWT_ALGORITHM   = "HS256"
+_WEAK_JWT_SECRETS = {
+    "wealthwatch-super-secret-change-in-prod",
+    "wealthwatch-dev-secret-change-in-prod",
+    "change-me",
+    "changeme",
+    "secret",
+    "jwt-secret",
+    "your-secret-here",
+    "your_jwt_secret_here",
+    "supersecret",
+    "dev-secret",
+    "development",
+    "test",
+    "password",
+}
+_MIN_JWT_SECRET_LENGTH = 32
+
+
+def _load_jwt_secret() -> str:
+    secret = (os.getenv("JWT_SECRET") or "").strip()
+    if not secret:
+        raise RuntimeError(
+            "JWT_SECRET environment variable is missing. "
+            "Set a cryptographically random secret of at least 32 characters."
+        )
+    if secret.lower() in _WEAK_JWT_SECRETS or len(secret) < _MIN_JWT_SECRET_LENGTH:
+        raise RuntimeError(
+            f"JWT_SECRET is too weak (must be at least {_MIN_JWT_SECRET_LENGTH} characters "
+            "and not a known placeholder value)."
+        )
+    if len(set(secret)) < 8:
+        raise RuntimeError(
+            "JWT_SECRET has insufficient entropy (must contain at least 8 distinct characters)."
+        )
+    return secret
+
+
+JWT_SECRET       = _load_jwt_secret()
+JWT_ALGORITHM    = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", 24))
 
 # Data refresh

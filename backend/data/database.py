@@ -155,6 +155,43 @@ class WealthDatabase:
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
 
+    async def get_clients_with_totals(self, wm_id: int) -> List[Dict]:
+        """Return a WM's clients enriched with total_deposited and open total_invested
+        using a single aggregate SQL query (no N+1 queries or join row multiplication)."""
+        async with self._db.execute(
+            """
+            SELECT
+                c.id,
+                c.name,
+                c.email,
+                c.phone,
+                c.pan,
+                c.risk_profile,
+                c.joined_date,
+                c.notes,
+                COALESCE(d.total_deposited, 0) AS total_deposited,
+                COALESCE(i.total_invested, 0)  AS total_invested
+            FROM clients c
+            LEFT JOIN (
+                SELECT client_id, SUM(amount) AS total_deposited
+                FROM deposits
+                WHERE client_id IN (SELECT id FROM clients WHERE wm_id = ?)
+                GROUP BY client_id
+            ) d ON d.client_id = c.id
+            LEFT JOIN (
+                SELECT client_id, SUM(quantity * buy_price) AS total_invested
+                FROM investments
+                WHERE status = 'open'
+                  AND client_id IN (SELECT id FROM clients WHERE wm_id = ?)
+                GROUP BY client_id
+            ) i ON i.client_id = c.id
+            WHERE c.wm_id = ?
+            ORDER BY c.name
+            """,
+            (wm_id, wm_id, wm_id),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
     async def get_client_by_id(self, client_id: int, wm_id: int) -> Optional[Dict]:
         async with self._db.execute(
             "SELECT * FROM clients WHERE id=? AND wm_id=?", (client_id, wm_id)

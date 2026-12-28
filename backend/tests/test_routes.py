@@ -92,10 +92,10 @@ def anyio_backend():
 
 @pytest.mark.anyio
 async def test_health_endpoint():
-    """GET /health should return 200 without any auth."""
+    """GET /api/health should return 200 without any auth."""
     from main import app  # import lazily so DB init doesn't run at collection time
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        resp = await ac.get("/health")
+        resp = await ac.get("/api/health")
     assert resp.status_code == 200
 
 
@@ -152,13 +152,24 @@ async def test_client_me_uses_sub_not_email():
     by int(token['sub']), not by token.get('email').
     A non-existent client_id should return 404 (not 200 with empty body).
     """
+    from unittest.mock import AsyncMock, MagicMock
     from main import app
+    from web import routes
+
     # sub=99999 — an ID that will not exist in the DB
     client_token = create_token({"sub": "99999", "role": "client", "wm_id": 1})
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        resp = await ac.get(
-            "/api/client/me",
-            headers={"Authorization": f"Bearer {client_token}"},
-        )
+    mock_db = MagicMock()
+    mock_db.get_client_by_id_only = AsyncMock(return_value=None)
+    prev_db = routes._db
+    routes.set_db(mock_db)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            resp = await ac.get(
+                "/api/client/me",
+                headers={"Authorization": f"Bearer {client_token}"},
+            )
+    finally:
+        routes.set_db(prev_db)
     # Before the fix this returned 200 {} (empty); after the fix it returns 404
     assert resp.status_code == 404
+    mock_db.get_client_by_id_only.assert_awaited_once_with(99999)
