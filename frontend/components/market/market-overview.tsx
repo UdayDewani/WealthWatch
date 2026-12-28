@@ -7,7 +7,8 @@ import { Sparkline } from '@/components/sparkline'
 import { InstrumentDetail } from '@/components/market/instrument-detail'
 import { formatNumber, formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { getMarketAssets, createWebSocket } from '@/lib/api/market'
+import { getMarketAssets, createWebSocket, startUpstoxAuth } from '@/lib/api/market'
+import { getToken } from '@/lib/session'
 import type { Instrument, Point } from '@/lib/types'
 
 type LiveQuote = {
@@ -63,6 +64,7 @@ export function MarketOverview() {
   const [authRequired, setAuthRequired] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [connectingUpstox, setConnectingUpstox] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
   const now = useNow()
 
@@ -121,39 +123,62 @@ export function MarketOverview() {
 
   // WebSocket live updates
   useEffect(() => {
-    const ws = createWebSocket()
-    if (!ws) return
-    wsRef.current = ws
-    ws.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(e.data)
-        if (msg.stocks && typeof msg.stocks === 'object') {
-          setLive((prev) => {
-            const next = { ...prev }
-            for (const [sym, d] of Object.entries(msg.stocks as Record<string, unknown>)) {
-              if (d && typeof d === 'object') {
-                const data = d as Record<string, unknown>
-                const price = Number(data.price ?? 0)
-                const change = Number(data.change ?? 0)
-                const prevClose = price - change
-                const changePct = prevClose ? (change / prevClose) * 100 : 0
-                const prev_price = prev[sym]?.price ?? price
-                next[sym] = { price, change, changePct, prevClose, flash: price > prev_price ? 'up' : price < prev_price ? 'down' : null }
+    let cancelled = false
+    let attempts = 0
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+    function connect() {
+      if (cancelled || !getToken()) return
+      const ws = createWebSocket()
+      if (!ws) return
+      wsRef.current = ws
+      ws.onopen = () => { attempts = 0 }
+      ws.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data)
+          if (msg.stocks && typeof msg.stocks === 'object') {
+            setLive((prev) => {
+              const next = { ...prev }
+              for (const [sym, d] of Object.entries(msg.stocks as Record<string, unknown>)) {
+                if (d && typeof d === 'object') {
+                  const data = d as Record<string, unknown>
+                  const price = Number(data.price ?? 0)
+                  const change = Number(data.change ?? 0)
+                  const prevClose = price - change
+                  const changePct = prevClose ? (change / prevClose) * 100 : 0
+                  const prev_price = prev[sym]?.price ?? price
+                  next[sym] = { price, change, changePct, prevClose, flash: price > prev_price ? 'up' : price < prev_price ? 'down' : null }
+                }
               }
-            }
-            return next
-          })
-        }
-      } catch { /* ignore */ }
+              return next
+            })
+          }
+        } catch { /* ignore */ }
+      }
+      ws.onclose = (ev) => {
+        if (cancelled || ev.code === 1008 || !getToken() || attempts >= 3) return
+        attempts += 1
+        reconnectTimer = setTimeout(connect, 3000)
+      }
     }
-    ws.onclose = () => {
-      setTimeout(() => {
-        const newWs = createWebSocket()
-        if (newWs) wsRef.current = newWs
-      }, 3000)
+    connect()
+    return () => {
+      cancelled = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      wsRef.current?.close()
     }
-    return () => ws.close()
   }, [])
+
+  async function handleConnectUpstox() {
+    setError('')
+    setConnectingUpstox(true)
+    try {
+      await startUpstoxAuth()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start Upstox login')
+      setConnectingUpstox(false)
+    }
+  }
 
   const sectors = useMemo(
     () => ['All', ...Array.from(new Set(instruments.map((i) => i.sector)))],
@@ -199,13 +224,15 @@ export function MarketOverview() {
               <p className="text-xs text-muted-foreground">Link Upstox to see live NSE market data — Nifty 50, Sensex, stocks, and ETFs.</p>
             </div>
           </div>
-          <a
-            href="http://localhost:4040/auth"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          <button
+            type="button"
+            onClick={handleConnectUpstox}
+            disabled={connectingUpstox}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
           >
-            Connect Upstox
+            {connectingUpstox ? 'Connecting…' : 'Connect Upstox'}
             <ExternalLink className="size-3.5" />
-          </a>
+          </button>
         </div>
       )}
 

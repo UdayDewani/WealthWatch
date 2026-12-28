@@ -56,66 +56,69 @@ async def ingestor_loop() -> None:
 
     while True:
         try:
-            now = datetime.utcnow()
+            if not manager.active:
+                logger.debug("Ingestor skipped — no WebSocket clients connected")
+            else:
+                now = datetime.utcnow()
 
-            # Fetch news
-            news = []
-            if _news_fetcher:
-                try:
-                    news = await _news_fetcher.fetch_market_news()
-                except Exception:
-                    pass
+                # Fetch news
+                news = []
+                if _news_fetcher:
+                    try:
+                        news = await _news_fetcher.fetch_market_news()
+                    except Exception:
+                        pass
 
-            # Fetch live Upstox data
-            upstox_data = {}
-            if _upstox and getattr(_upstox, "access_token", None):
-                try:
-                    upstox_data = await _upstox.get_live_index_data() or {}
-                except Exception as e:
-                    logger.warning("Upstox fetch failed: %s", e)
+                # Fetch live Upstox data
+                upstox_data = {}
+                if _upstox and getattr(_upstox, "access_token", None):
+                    try:
+                        upstox_data = await _upstox.get_live_index_data() or {}
+                    except Exception as e:
+                        logger.warning("Upstox fetch failed: %s", e)
 
-            market_data = {
-                "indices": upstox_data.get("indices", {}),
-                "stocks":  upstox_data.get("stocks", {}),
-                "news":    news,
-                "timestamp": now.isoformat(),
-            }
+                market_data = {
+                    "indices": upstox_data.get("indices", {}),
+                    "stocks":  upstox_data.get("stocks", {}),
+                    "news":    news,
+                    "timestamp": now.isoformat(),
+                }
 
-            # Run LangGraph analysis
-            analysis = await run_market_analysis(market_data, news)
+                # Run LangGraph analysis
+                analysis = await run_market_analysis(market_data, news)
 
-            broadcast = {
-                "auth_required": not bool(_upstox and getattr(_upstox, "access_token", None)),
-                **market_data,
-                "nifty":   market_data["indices"].get("nifty"),
-                "sensex":  market_data["indices"].get("sensex"),
-                "analysis": analysis,
-                "summary":  analysis.get("summary", ""),
-            }
+                broadcast = {
+                    "auth_required": not bool(_upstox and getattr(_upstox, "access_token", None)),
+                    **market_data,
+                    "nifty":   market_data["indices"].get("nifty"),
+                    "sensex":  market_data["indices"].get("sensex"),
+                    "analysis": analysis,
+                    "summary":  analysis.get("summary", ""),
+                }
 
-            # Redis
-            await redis_cache.set_broadcast(broadcast)
-            await redis_cache.set_snapshot({"indices": market_data["indices"],
-                                             "stocks": market_data["stocks"],
-                                             "timestamp": now.isoformat()})
+                # Redis
+                await redis_cache.set_broadcast(broadcast)
+                await redis_cache.set_snapshot({"indices": market_data["indices"],
+                                                 "stocks": market_data["stocks"],
+                                                 "timestamp": now.isoformat()})
 
-            # SQLite hourly
-            hours_since = (now - last_sqlite).total_seconds() / 3600 if last_sqlite else float("inf")
-            if hours_since >= SNAPSHOT_INTERVAL_HOURS:
-                try:
-                    await db.save_market_snapshot(market_data["indices"], market_data["stocks"], now.isoformat())
-                    await db.save_market_analysis(analysis, now.isoformat())
-                    last_sqlite = now
-                except Exception as e:
-                    logger.error("SQLite write failed: %s", e)
+                # SQLite hourly
+                hours_since = (now - last_sqlite).total_seconds() / 3600 if last_sqlite else float("inf")
+                if hours_since >= SNAPSHOT_INTERVAL_HOURS:
+                    try:
+                        await db.save_market_snapshot(market_data["indices"], market_data["stocks"], now.isoformat())
+                        await db.save_market_analysis(analysis, now.isoformat())
+                        last_sqlite = now
+                    except Exception as e:
+                        logger.error("SQLite write failed: %s", e)
 
-            # Broadcast WebSocket
-            await manager.broadcast(broadcast)
+                # Broadcast WebSocket
+                await manager.broadcast(broadcast)
 
-            logger.info("Tick — Nifty=%s  Sensex=%s  Redis=%s",
-                        (market_data["indices"].get("nifty") or {}).get("price", "—"),
-                        (market_data["indices"].get("sensex") or {}).get("price", "—"),
-                        "ok" if redis_cache.is_available else "offline")
+                logger.info("Tick — Nifty=%s  Sensex=%s  Redis=%s",
+                            (market_data["indices"].get("nifty") or {}).get("price", "—"),
+                            (market_data["indices"].get("sensex") or {}).get("price", "—"),
+                            "ok" if redis_cache.is_available else "offline")
 
         except Exception as e:
             logger.error("Ingestor error: %s", e, exc_info=True)

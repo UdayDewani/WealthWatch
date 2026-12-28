@@ -314,6 +314,33 @@ end
             )
         return ok
 
+    # ── OAuth state helpers ──────────────────────────────────────────────
+
+    async def set_oauth_state(self, state: str, data: dict, ttl: int = 600) -> bool:
+        """Store a short-lived single-use OAuth state payload."""
+        if not state:
+            return False
+        return await self.set_json(f"wealthwatch:oauth_state:{state}", data, ex=ttl)
+
+    async def consume_oauth_state(self, state: str) -> Optional[dict]:
+        """Atomically fetch and delete an OAuth state entry (single-use)."""
+        if not self._client or not state:
+            return None
+        key = f"wealthwatch:oauth_state:{state}"
+        lua = """
+local val = redis.call('get', KEYS[1])
+if val then
+    redis.call('del', KEYS[1])
+end
+return val
+"""
+        try:
+            raw = await self._client.eval(lua, 1, key)
+            return json.loads(raw) if raw else None
+        except Exception as exc:
+            logger.warning("Redis oauth_state consume error: %s", exc)
+            return None
+
     # ── Market-specific broadcast helpers (legacy, kept) ──────────────────
 
     async def set_snapshot(self, data: dict, ttl: int = _TTL) -> bool:

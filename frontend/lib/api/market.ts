@@ -78,18 +78,30 @@ export async function getAnalysisHistory(): Promise<unknown[]> {
 }
 
 /**
+ * Initiate the authenticated Upstox OAuth flow for the logged-in Wealth Manager.
+ * Fetches the Upstox authorization URL (with a server-generated CSRF state token)
+ * using the Bearer token, then redirects the browser.
+ */
+export async function startUpstoxAuth(): Promise<void> {
+  const data = await authJson<{ auth_url: string }>('/auth?format=json')
+  if (!data?.auth_url) {
+    throw new Error('Could not obtain Upstox authorization URL')
+  }
+  window.location.href = data.auth_url
+}
+
+/**
  * Create a WebSocket connection to the live price feed.
- * Returns null when running in a non-browser context.
+ * Returns null when running in a non-browser context or when unauthenticated.
  * Note: WebSocket can't be proxied by Next.js rewrites — connects directly to backend.
  */
 export function createWebSocket(): WebSocket | null {
   if (typeof window === 'undefined') return null
   const token = getToken()
+  if (!token) return null
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   // Direct connection to backend (Next.js rewrites don't support WebSocket upgrade)
-  const wsUrl = token
-    ? `${protocol}//localhost:4040/ws?token=${encodeURIComponent(token)}`
-    : `${protocol}//localhost:4040/ws`
+  const wsUrl = `${protocol}//localhost:4040/ws?token=${encodeURIComponent(token)}`
   try {
     return new WebSocket(wsUrl)
   } catch {
