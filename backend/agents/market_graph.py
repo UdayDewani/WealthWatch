@@ -126,7 +126,7 @@ Rules:
             )),
             HumanMessage(content=prompt),
         ])
-        # gemini-3.6-flash returns content as a list of blocks; extract text robustly
+        # Gemini 3.x Flash models (e.g. gemini-3.8-flash) may return content as a list of blocks; extract text robustly
         content = response.content
         if isinstance(content, list):
             raw = " ".join(

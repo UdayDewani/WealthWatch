@@ -134,6 +134,7 @@ JWT_EXPIRE_HOURS=24
 
 # AI Models (optional)
 GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-3.8-flash
 OPENAI_API_KEY=your_openai_api_key_here
 
 # Upstox API v2 (optional)
@@ -202,7 +203,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the backend pytest suite and fr
 
 ### Backend
 - **FastAPI 0.115** + **uvicorn**
-- **LangGraph** + **LangChain** + **Gemini** (`gemini-2.5-flash` default)
+- **LangGraph** + **LangChain** + **Gemini** (`gemini-3.8-flash` default, configurable via `GEMINI_MODEL`; `gemini-3.5-flash-lite` is available as a lower-cost option)
 - **SQLite** (`aiosqlite`, WAL mode)
 - **Redis** (`redis[asyncio]`)
 - **Upstox v2 API** + **yfinance** (portfolio live price lookup)
